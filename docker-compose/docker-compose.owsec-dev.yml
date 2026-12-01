@@ -1,0 +1,52 @@
+# Local OWSEC fork override: builds owsec from ../../wlan-cloud-ucentralsec instead of pulling
+# the TIP image, and adds a Keycloak that stands in for SURFconext while testing OIDC login.
+#
+# Usage (from this directory):
+#   docker compose -f docker-compose.yml -f docker-compose.owsec-dev.yml up -d --build owsec keycloak
+#
+# Keycloak: http://localhost:8080 (admin/admin), realm "openwifi", users alice/alice and bob/bob.
+#   client "owsec"    -> redirect flow, entitlement urn:mace:surf.nl:openwifi:admin (via userinfo)
+#   client "nextauth" -> token exchange tests, entitlement urn:mace:surf.nl:openwifi:noc
+#
+# The browser reaches Keycloak as localhost:8080 (that is the issuer); OWSEC reaches it as
+# keycloak:8080 for discovery, token, JWKS and userinfo calls (KC_HOSTNAME_BACKCHANNEL_DYNAMIC).
+services:
+  owsec:
+    image: "owsec:local-dev"
+    build:
+      context: ../../wlan-cloud-ucentralsec
+      dockerfile: Dockerfile
+    depends_on:
+      keycloak:
+        condition: service_started
+    environment:
+      OIDC_ENABLED: "true"
+      OIDC_ISSUER: "http://localhost:8080/realms/openwifi"
+      OIDC_DISCOVERY_URI: "http://keycloak:8080/realms/openwifi/.well-known/openid-configuration"
+      OIDC_CLIENT_ID: "owsec"
+      OIDC_CLIENT_SECRET: "owsec-dev-secret"
+      OIDC_REDIRECT_URI: "https://localhost:16001/api/v1/oidc/callback"
+      OIDC_UI_ALLOWED: "http://localhost:3000,https://localhost"
+      OIDC_EXCHANGE_AUDIENCES: "nextauth"
+      OIDC_EXCHANGE_SECRET: "exchange-dev-secret"
+      OIDC_ROLE_MAP_ADMIN: "urn:mace:surf.nl:openwifi:admin"
+      OIDC_ROLE_MAP_NOC: "urn:mace:surf.nl:openwifi:noc"
+      OIDC_ROLE_DEFAULT: ""
+      OIDC_ALLOWED_ORGANIZATIONS: ""
+      OIDC_ALLOW_INSECURE: "true"
+
+  keycloak:
+    image: "quay.io/keycloak/keycloak:26.0"
+    command: ["start-dev", "--import-realm"]
+    networks:
+      openwifi:
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: "http://localhost:8080"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - "./keycloak/openwifi-realm.json:/opt/keycloak/data/import/openwifi-realm.json:ro"
+    ports:
+      - "8080:8080"
